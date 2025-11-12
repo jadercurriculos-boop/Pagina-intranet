@@ -1,0 +1,2138 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Orkut Clone - Supabase</title>
+    <!-- 1. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 2. Supabase SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <script type="module">
+        // !!!!!!!!!!!!! IMPORTANTE !!!!!!!!!!!!!
+        // Suas chaves do Supabase foram inseridas
+        // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+        const supabaseUrl = "https://ocpwhotybimrzaebpomf.supabase.co"; 
+        const supabaseAnonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9jcHdob3R5YmltcnphZWJwb21mIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjI5Njg5NDUsImV4cCI6MjA3ODU0NDk0NX0.HL3YwQjmWX_rlEy2vYZoudqdsxS9rjxYsOPN-z8Qfts";
+        // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+        // Cria o cliente Supabase
+        let supabase; // Esta variável vai guardar a *instância* do cliente
+        try {
+            // CORREÇÃO: Chamar 'createClient' do objeto global 'supabase' (window.supabase)
+            supabase = window.supabase.createClient(supabaseUrl, supabaseAnonKey);
+        } catch (error) {
+            console.error(error);
+            alert("Erro ao conectar ao Supabase. Verifique se as variáveis supabaseUrl e supabaseAnonKey estão corretas.");
+        }
+        
+        if (!supabase) {
+            console.error("Cliente Supabase não inicializado!");
+            alert("Cliente Supabase não inicializado!");
+        }
+
+
+        // Variáveis globais do app
+        let currentUser = null; // O usuário logado atualmente (colaborador ou admin)
+        let viewedProfile = null; // O perfil que está sendo visualizado
+        let viewedCommunity = null; // A comunidade que está sendo visualizada
+        let currentPage = 'login'; // 'login', 'adminDashboard', 'userPage', 'feedPage', 'usersList', 'communitiesList', 'communityView'
+        let allUsers = []; // Cache de todos os usuários
+        let profileScraps = []; // Cache dos recados do perfil atual
+        let allCommunities = []; // Cache de todas as comunidades
+        let allFeedPosts = [];
+        let editingUser = null; // Usuário sendo editado no modal
+        let profilePhotos = [];
+        let userMemberships = [];
+        let allMemberships = [];
+        let communityTopics = []; // Cache dos tópicos da comunidade atual
+        
+        // --- CHAT ---
+        let isChatModalOpen = false;
+        let activeChatUserId = null;
+        let activeChatMessages = [];
+        let chatSubscription = null;
+        // --- FIM CHAT ---
+
+        // Armazena os listeners/subscriptions para poderem ser desligados
+        let usersSubscription = null;
+        let scrapsSubscription = null;
+        let communitiesSubscription = null;
+        let feedPostsSubscription = null;
+        let photosSubscription = null;
+        let userMembershipsSubscription = null;
+        let allMembershipsSubscription = null;
+        let communityTopicsSubscription = null;
+
+        // Bucket de Fotos
+        const PHOTO_BUCKET_NAME = 'fotos';
+
+
+        // --- Efeito de Confete (Aniversário) ---
+        function showConfettiEffect() {
+            let confettiWrapper = document.getElementById('confetti-wrapper');
+            if (confettiWrapper) {
+                confettiWrapper.remove(); // Remove o anterior se houver
+            }
+
+            confettiWrapper = document.createElement('div');
+            confettiWrapper.id = 'confetti-wrapper';
+
+            const colors = ['#fde132', '#009bde', '#ff6b6b', '#6be6ff', '#ffc62d'];
+            for (let i = 0; i < 50; i++) {
+                const confetti = document.createElement('div');
+                confetti.className = 'confetti';
+                confetti.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+                confetti.style.left = `${Math.random() * 100}vw`;
+                confetti.style.animationDuration = `${Math.random() * 3 + 2}s`;
+                confetti.style.animationDelay = `${Math.random() * 5}s`;
+                confettiWrapper.appendChild(confetti);
+            }
+
+            document.body.appendChild(confettiWrapper);
+
+            setTimeout(() => {
+                confettiWrapper.remove();
+            }, 7000);
+        }
+
+        // --- Lógica de Aniversário ---
+        function checkAndDisplayBirthdays() {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0); // Normaliza para o início do dia
+
+            const upcomingBirthdays = [];
+
+            for (const user of allUsers) {
+                if (!user.dob) { 
+                    continue;
+                }
+
+                // O formato da data do Supabase (SQL) é 'YYYY-MM-DD'
+                const parts = user.dob.split('-');
+                if (parts.length < 3) continue;
+                
+                const bMonth = parseInt(parts[1], 10); // 1-12
+                const bDay = parseInt(parts[2], 10);   // 1-31
+
+                if (isNaN(bMonth) || isNaN(bDay)) continue;
+
+                const bdayThisYear = new Date(today.getFullYear(), bMonth - 1, bDay);
+                bdayThisYear.setHours(0, 0, 0, 0);
+
+                const diffTime = bdayThisYear.getTime() - today.getTime();
+                const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+
+                if (diffDays >= 0 && diffDays <= 3) {
+                    upcomingBirthdays.push({ user, diffDays });
+                }
+            }
+
+            if (upcomingBirthdays.length === 0) {
+                return ''; // Sem aniversários
+            }
+
+            showConfettiEffect();
+
+            let html = `
+                <div class="bg-white rounded-lg shadow-lg p-6 mb-6 border-4 border-pink-400">
+                    <h2 class="text-2xl font-bold text-center text-pink-600 mb-4">🎂 Parabéns aos Aniversariantes! 🎂</h2>
+                    <div class="space-y-3">
+            `;
+
+            for (const { user, diffDays } of upcomingBirthdays) {
+                let message = '';
+                if (diffDays === 0) {
+                    message = `<span class="font-bold text-xl text-red-600 animate-pulse">FAZ ANIVERSÁRIO HOJE!</span>`;
+                } else if (diffDays === 1) {
+                    message = `faz aniversário <strong>amanhã</strong>!`;
+                } else {
+                    message = `faz aniversário em <strong>${diffDays} dias</strong>!`;
+                }
+
+                html += `
+                    <div class="flex items-center space-x-4 p-3 bg-pink-50 rounded-lg">
+                        <img src="${getPublicUrl(user.profilePicUrl)}" alt="${user.login}" class="h-12 w-12 rounded-full object-cover">
+                        <div>
+                            <p class="text-lg text-gray-800">
+                                <button data-action="view" data-id="${user.id}" class="font-semibold text-blue-700 hover:underline">${user.login}</button>
+                                ${message}
+                            </p>
+                            <p class="text-sm text-gray-600">Cargo: ${user.cargo || 'N/A'}</p>
+                        </div>
+                    </div>
+                `;
+            }
+
+            html += `</div></div>`;
+            return html;
+        }
+
+
+        // --- Inicialização do App ---
+
+        async function initializeApp() {
+            if (!supabase) {
+                console.error("Falha crítica: Supabase não está pronto.");
+                return;
+            }
+            
+            // Inicia os listeners globais
+            // Não precisamos de auth aqui, pois as tabelas (com RLS)
+            // e o storage (público) permitem leitura anônima
+            try {
+                await listenToUsers();
+                await listenToCommunities();
+                await listenToAllMemberships();
+            } catch (error) {
+                console.error("Erro ao iniciar listeners globais:", error);
+                // O erro já foi logado dentro da função
+            }
+            
+            // Renderiza a tela de login
+            renderApp();
+        }
+
+        // --- Helper de Storage (Upload e URL) ---
+
+        // Converte um 'path' (ex: 'public/avatar.png') em uma URL pública
+        function getPublicUrl(filePath) {
+            if (!filePath) {
+                return 'https://placehold.co/100x100/E8E8E8/B0B0B0?text=N/A';
+            }
+            // Verifica se já é uma URL completa (caso antigo)
+            if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
+                return filePath;
+            }
+
+            const { data } = supabase.storage
+                .from(PHOTO_BUCKET_NAME)
+                .getPublicUrl(filePath);
+            
+            return data.publicUrl;
+        }
+
+        // Faz upload de um arquivo para o Supabase Storage
+        async function uploadFile(file, folder = 'public') {
+            if (!file) return null;
+            if (file.size > 200 * 1024) { // Limite de 200KB
+                throw new Error("A imagem é muito grande. (Máx 200KB)");
+            }
+
+            const fileExt = file.name.split('.').pop();
+            const fileName = `${new Date().toISOString()}_${Math.random()}.${fileExt}`;
+            const filePath = `${folder}/${fileName}`;
+
+            const { data, error } = await supabase.storage
+                .from(PHOTO_BUCKET_NAME)
+                .upload(filePath, file);
+
+            if (error) {
+                console.error("Erro no upload para o Storage:", error);
+                throw error;
+            }
+            
+            // Retornamos apenas o 'path', não a URL pública inteira,
+            // pois é a melhor prática para armazenar no banco
+            return data.path;
+        }
+        
+        // Deleta um arquivo do Supabase Storage
+        async function deleteFile(filePath) {
+            if (!filePath) return;
+            
+            const { data, error } = await supabase.storage
+                .from(PHOTO_BUCKET_NAME)
+                .remove([filePath]);
+
+            if (error) {
+                console.error("Erro ao deletar arquivo do Storage:", error);
+            }
+        }
+
+        // --- Lógica de Renderização da UI ---
+
+        function renderApp() {
+            if (!supabase) {
+                document.getElementById('app').innerHTML = renderLoading();
+                return;
+            }
+            
+            // Desliga listeners ANTERIORES e específicos da PÁGINA
+            unsubscribePageListeners();
+            // Listeners globais (users, communities, allMemberships) não são desligados aqui
+            
+            const appContainer = document.getElementById('app');
+            let modalHtml = '';
+
+            // Renderiza a página principal
+            if (currentPage === 'login') {
+                appContainer.innerHTML = renderLogin();
+            } else if (currentPage === 'adminDashboard') {
+                appContainer.innerHTML = renderAdminDashboard();
+                updateAdminUserList(); // Atualiza com o cache
+                updateAdminCommunityList(); // Atualiza com o cache
+            } else if (currentPage === 'userPage' && viewedProfile) {
+                appContainer.innerHTML = renderUserPage(viewedProfile);
+                listenToProfileScraps(viewedProfile.id);
+                listenToProfilePhotos(viewedProfile.id);
+                listenToUserMemberships(viewedProfile.id);
+            } else if (currentPage === 'feedPage') { 
+                appContainer.innerHTML = renderFeedPage();
+                listenToFeedPosts();
+            } else if (currentPage === 'usersList') {
+                appContainer.innerHTML = renderUsersList();
+            } else if (currentPage === 'communitiesList') {
+                appContainer.innerHTML = renderCommunitiesList();
+            } else if (currentPage === 'communityView' && viewedCommunity) {
+                appContainer.innerHTML = renderCommunityPage(viewedCommunity);
+                listenToCommunityTopics(viewedCommunity.id);
+            } else {
+                appContainer.innerHTML = renderLogin();
+            }
+
+            // Renderiza o modal de edição (se houver)
+            if (editingUser) {
+                let modalContainer = document.getElementById('modal-container');
+                if (!modalContainer) {
+                    modalContainer = document.createElement('div');
+                    modalContainer.id = 'modal-container';
+                    document.body.appendChild(modalContainer);
+                }
+                modalHtml = renderEditModal(editingUser);
+                modalContainer.innerHTML = modalHtml;
+            } else {
+                let modalContainer = document.getElementById('modal-container');
+                if (modalContainer) modalContainer.innerHTML = '';
+            }
+
+            // Renderiza o modal de chat (se estiver aberto)
+            const chatModalContainer = document.getElementById('chat-modal-container');
+            if (isChatModalOpen) {
+                chatModalContainer.innerHTML = renderChatModal();
+                updateChatMessagesUI();
+            } else {
+                chatModalContainer.innerHTML = '';
+            }
+        }
+        
+        function unsubscribePageListeners() {
+            if (scrapsSubscription) scrapsSubscription.unsubscribe();
+            if (feedPostsSubscription) feedPostsSubscription.unsubscribe();
+            if (photosSubscription) photosSubscription.unsubscribe();
+            if (userMembershipsSubscription) userMembershipsSubscription.unsubscribe();
+            if (communityTopicsSubscription) communityTopicsSubscription.unsubscribe();
+        }
+        
+        function unsubscribeAllListeners() {
+            unsubscribePageListeners();
+            if (usersSubscription) usersSubscription.unsubscribe();
+            if (communitiesSubscription) communitiesSubscription.unsubscribe();
+            if (allMembershipsSubscription) allMembershipsSubscription.unsubscribe();
+            if (chatSubscription) chatSubscription.unsubscribe();
+        }
+
+        function renderLoading() {
+            return `<div class="flex justify-center items-center h-screen">
+                <p class="text-xl text-blue-800">Carregando...</p>
+            </div>`;
+        }
+
+        function renderLogin() {
+            return `
+                <div class="flex flex-col items-center justify-center min-h-screen bg-blue-100 p-4">
+                    <div class="w-full max-w-md bg-white rounded-lg shadow-md p-8">
+                        <h1 class="text-4xl font-bold text-blue-800 mb-2">
+                            orkut
+                            <span class="text-pink-600 text-2xl">(clone)</span>
+                        </h1>
+                        <p class="text-gray-600 mb-6">Conecte-se com seus colegas.</p>
+                        
+                        <form id="login-form">
+                            <div class="mb-4">
+                                <label for="login-email" class="block text-sm font-medium text-gray-700 mb-1">Login</label>
+                                <input type="text" id="login-email" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" placeholder="Digite seu login">
+                            </div>
+                            <div class="mb-6">
+                                <label for="login-pass" class="block text-sm font-medium text-gray-700 mb-1">Senha</label>
+                                <input type="password" id="login-pass" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" placeholder="Digite sua senha">
+                            </div>
+                            <button type="submit" id="login-btn" class="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 font-semibold shadow-lg transition duration-200">
+                                Entrar
+                            </button>
+                            <p id="login-error" class="text-red-500 text-sm mt-4 text-center"></p>
+                        </form>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderFeedPage() {
+            const headerType = (currentUser && currentUser.login === 'administrador') ? 'admin' : 'user';
+            const birthdayHtml = checkAndDisplayBirthdays();
+
+            return `
+                <div class="min-h-screen bg-blue-100 p-4 md:p-8">
+                    ${renderHeader(headerType, currentUser.login)}
+                    <div class="max-w-3xl mx-auto">
+                        
+                        ${birthdayHtml}
+
+                        <!-- 1. Formulário de Nova Postagem -->
+                        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                            <h2 class="text-xl font-bold text-blue-800 mb-4">O que você está pensando?</h2>
+                            <form id="add-feed-post-form">
+                                <div>
+                                    <label for="feed-post-content" class="sr-only">Conteúdo da Postagem</label>
+                                    <textarea id="feed-post-content" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none" rows="3" placeholder="Escreva sua atualização aqui..." required></textarea>
+                                </div>
+                                <div class="text-right">
+                                    <button type="submit" class="mt-2 bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 font-semibold shadow-lg transition duration-200">
+                                        Postar
+                                    </button>
+                                </div>
+                            </form>
+                            <p id="add-feed-post-status" class="text-sm mt-2"></p>
+                        </div>
+
+                        <!-- 2. Lista de Postagens -->
+                        <div class="bg-white rounded-lg shadow-md">
+                            <h2 class="text-xl font-bold text-blue-800 p-6 border-b border-gray-200">Feed de Atividades</h2>
+                            <div id="feed-post-list" class="divide-y divide-gray-200">
+                                <p class="p-6 text-gray-500">Carregando feed...</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderAdminDashboard() {
+            return `
+                <div class="min-h-screen bg-blue-100 p-4 md:p-8">
+                    ${renderHeader('admin')}
+                    <div class="max-w-7xl mx-auto">
+                        <!-- Gerenciamento de Colaboradores -->
+                        <div class="bg-white rounded-lg shadow-md p-6 mb-8">
+                            <h2 class="text-2xl font-bold text-blue-800 mb-4">Gerenciamento de Colaboradores</h2>
+                            
+                            <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-6">
+                                <h3 class="text-xl font-semibold text-gray-800 mb-3">Adicionar Novo Colaborador</h3>
+                                <form id="add-user-form" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label for="new-login" class="block text-sm font-medium text-gray-700">Login</label>
+                                        <input type="text" id="new-login" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" required>
+                                    </div>
+                                    <div>
+                                        <label for="new-pass" class="block text-sm font-medium text-gray-700">Senha</label>
+                                        <input type="password" id="new-pass" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" required>
+                                    </div>
+                                    <div>
+                                        <label for="new-cargo" class="block text-sm font-medium text-gray-700">Cargo</label>
+                                        <input type="text" id="new-cargo" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" placeholder="Ex: Desenvolvedor(a)">
+                                    </div>
+                                    <div>
+                                        <label for="new-dob" class="block text-sm font-medium text-gray-700">Data de Nascimento</label>
+                                        <input type="date" id="new-dob" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm">
+                                    </div>
+                                    <div class="md:col-span-2">
+                                        <label for="new-pic" class="block text-sm font-medium text-gray-700">Foto de Perfil</label>
+                                        <input type="file" id="new-pic" class="mt-1 w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-100 file:text-blue-700 hover:file:bg-blue-200" accept="image/*">
+                                        <p class="text-xs text-gray-500 mt-1">Ideal < 200KB.</p>
+                                    </div>
+                                    <div class="md:col-span-2 text-right">
+                                        <button type="submit" id="add-user-btn" class="bg-green-600 text-white py-2 px-4 rounded-md hover:bg-green-700 font-semibold shadow-lg transition duration-200 h-10 w-full md:w-auto">
+                                            Adicionar
+                                        </button>
+                                    </div>
+                                </form>
+                                <p id="add-user-status" class="text-sm mt-2"></p>
+                            </div>
+
+                            <!-- Lista de Colaboradores -->
+                            <h3 class="text-xl font-semibold text-gray-800 mb-3">Colaboradores Atuais</h3>
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full divide-y divide-gray-200">
+                                    <thead class="bg-gray-100">
+                                        <tr>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Foto</th>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Login</th>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">ID</th>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Ações</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="user-list-body" class="bg-white divide-y divide-gray-200">
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Gerenciamento de Comunidades -->
+                        <div class="bg-white rounded-lg shadow-md p-6">
+                            <h2 class="text-2xl font-bold text-blue-800 mb-4">Gerenciamento de Comunidades</h2>
+                            
+                            <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-6">
+                                <h3 class="text-xl font-semibold text-gray-800 mb-3">Adicionar Nova Comunidade</h3>
+                                <form id="add-community-form" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                                    <div class="md:col-span-1">
+                                        <label for="new-community-name" class="block text-sm font-medium text-gray-700">Nome da Comunidade</label>
+                                        <input type="text" id="new-community-name" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" required>
+                                    </div>
+                                    <div class="md:col-span-1">
+                                        <label for="new-community-desc" class="block text-sm font-medium text-gray-700">Descrição</label>
+                                        <input type="text" id="new-community-desc" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm">
+                                    </div>
+                                    <button type="submit" id="add-community-btn" class="bg-green-600 text-white py-2 px-4 rounded-md hover:bg-green-700 font-semibold shadow-lg transition duration-200 h-10">
+                                        Adicionar Comunidade
+                                    </button>
+                                </form>
+                                <p id="add-community-status" class="text-sm mt-2"></p>
+                            </div>
+
+                            <!-- Lista de Comunidades -->
+                            <h3 class="text-xl font-semibold text-gray-800 mb-3">Comunidades Atuais</h3>
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full divide-y divide-gray-200">
+                                    <thead class="bg-gray-100">
+                                        <tr>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Nome</th>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Descrição</th>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Criador</th>
+                                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-600 uppercase tracking-wider">Ações</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="community-list-body" class="bg-white divide-y divide-gray-200">
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderUserPage(user) {
+            return `
+                <div class="min-h-screen bg-blue-100 p-4 md:p-8">
+                    ${renderHeader('user', currentUser.login)}
+                    <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <!-- Coluna do Perfil (Esquerda) -->
+                        <div class="md:col-span-1">
+                            <div class="bg-white rounded-lg shadow-md p-6">
+                                <img src="${getPublicUrl(user.profilePicUrl)}" alt="Foto de Perfil" class="w-32 h-32 md:w-48 md:h-48 rounded-full mx-auto border-4 border-blue-200 shadow-lg mb-4 object-cover">
+                                <h2 class="text-2xl font-bold text-blue-800 text-center mb-1">${user.login}</h2>
+                                <p class="text-md text-gray-700 text-center">${user.cargo || 'Cargo não informado'}</p>
+                                ${user.dob ? `<p class="text-sm text-gray-500 text-center mb-4">Nascimento: ${new Date(user.dob).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</p>` : '<p class="text-sm text-gray-500 text-center mb-4">Data de nascimento não informada</p>'}
+
+                                <ul class="space-y-2">
+                                    <li><a href="#" class="text-pink-600 hover:underline font-semibold">Perfil</a></li>
+                                    <li><a href="#photos" class="text-pink-600 hover:underline">Fotos</a></li>
+                                    <li><a href="#scraps" class="text-pink-600 hover:underline">Recados</a></li>
+                                    <li><a href="#communities" class="text-pink-600 hover:underline">Comunidades</a></li>
+                                </ul>
+                            </div>
+                            <div id="communities" class="bg-white rounded-lg shadow-md p-4 mt-6">
+                                <h3 class="font-bold text-gray-800 mb-2">Comunidades</h3>
+                                <div id="community-membership-list" class="space-y-1">
+                                    <p class="text-sm text-gray-600">Carregando...</p>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Coluna Principal (Direita) -->
+                        <div class="md:col-span-2">
+                            <div class="bg-white rounded-lg shadow-md p-6">
+                                <h2 class="text-xl font-bold text-blue-800 mb-4">Olá, ${user.login}!</h2>
+                                <p class="text-gray-700">Este é o seu perfil.</p>
+                            </div>
+                            
+                            <!-- Seção de Fotos -->
+                            <div id="photos" class="bg-white rounded-lg shadow-md p-6 mt-6">
+                                <h3 class="font-bold text-gray-800 mb-3 text-xl text-blue-800">Fotos</h3>
+                                
+                                ${currentUser.id === user.id ? `
+                                <form id="add-photo-form" class="mb-6 bg-gray-50 p-4 rounded-lg border">
+                                    <h4 class="font-semibold mb-2">Adicionar nova foto</h4>
+                                    <input type="hidden" id="photo-user-id" value="${user.id}">
+                                    <div class="mb-2">
+                                        <label for="new-photo-caption" class="block text-sm font-medium text-gray-700">Legenda</label>
+                                        <input type="text" id="new-photo-caption" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" placeholder="Digite uma legenda...">
+                                    </div>
+                                    <div class="mb-2">
+                                        <label for="new-photo-file" class="block text-sm font-medium text-gray-700">Arquivo (Máx 200KB)</label>
+                                        <input type="file" id="new-photo-file" class="mt-1 w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-100 file:text-blue-700 hover:file:bg-blue-200" accept="image/*" required>
+                                    </div>
+                                    <button type="submit" class="mt-2 bg-blue-600 text-white py-1 px-3 rounded-md hover:bg-blue-700 text-sm font-semibold shadow">Adicionar Foto</button>
+                                    <p id="add-photo-status" class="text-sm mt-2"></p>
+                                </form>
+                                ` : ''}
+
+                                <div id="photo-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                                    <p class="text-gray-500 col-span-full">Carregando fotos...</p>
+                                </div>
+                            </div>
+
+                            <!-- Mural de Recados -->
+                            <div id="scraps" class="bg-white rounded-lg shadow-md p-6 mt-6">
+                                <h3 class="font-bold text-gray-800 mb-3 text-xl text-blue-800">Mural de Recados</h3>
+                                
+                                <form id="add-scrap-form" class="mb-6">
+                                    <input type="hidden" id="scrap-to-user-id" value="${user.id}">
+                                    <input type="hidden" id="scrap-to-user-login" value="${user.login}">
+                                    <div>
+                                        <label for="scrap-content" class="block text-sm font-medium text-gray-700">Deixar um recado para ${user.login}:</label>
+                                        <textarea id="scrap-content" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none" rows="3" placeholder="Escreva seu recado..." required></textarea>
+                                    </div>
+                                    <button type="submit" class="mt-2 bg-blue-600 text-white py-1 px-3 rounded-md hover:bg-blue-700 text-sm font-semibold shadow">Enviar Recado</button>
+                                </form>
+                                
+                                <div id="scrap-list" class="space-y-4">
+                                    <p class="text-gray-500">Carregando recados...</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderUsersList() {
+            const headerType = (currentUser && currentUser.login === 'administrador') ? 'admin' : 'user';
+            return `
+                <div class="min-h-screen bg-blue-100 p-4 md:p-8">
+                    ${renderHeader(headerType, currentUser.login)}
+                    <div class="max-w-7xl mx-auto">
+                        <div class="bg-white rounded-lg shadow-md p-6">
+                            <h2 class="text-2xl font-bold text-blue-800 mb-6">Colaboradores da Empresa</h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                                ${allUsers.map(user => `
+                                    <div class="bg-gray-50 border border-gray-200 rounded-lg p-4 text-center shadow-sm">
+                                        <img src="${getPublicUrl(user.profilePicUrl)}" alt="Foto" class="w-24 h-24 rounded-full mx-auto mb-3 object-cover">
+                                        <h3 class="text-lg font-semibold text-blue-700">${user.login}</h3>
+                                        <button data-action="view" data-id="${user.id}" class="mt-3 text-sm bg-pink-600 text-white py-1 px-3 rounded-md hover:bg-pink-700 font-semibold">
+                                            Ver Perfil
+                                        </button>
+                                    </div>
+                                `).join('')}
+                                ${allUsers.length === 0 ? '<p>Nenhum colaborador encontrado.</p>' : ''}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderCommunitiesList() {
+            const headerType = (currentUser && currentUser.login === 'administrador') ? 'admin' : 'user';
+            const userMembershipSet = new Set(
+                allMemberships
+                    .filter(m => m.userId === currentUser.id)
+                    .map(m => m.communityId)
+            );
+
+            return `
+                <div class="min-h-screen bg-blue-100 p-4 md:p-8">
+                    ${renderHeader(headerType, currentUser.login)}
+                    <div class="max-w-7xl mx-auto">
+                        <div class="bg-white rounded-lg shadow-md p-6">
+                            <h2 class="text-2xl font-bold text-blue-800 mb-6">Todas as Comunidades</h2>
+                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                ${allCommunities.map(comm => {
+                                    const isMember = userMembershipSet.has(comm.id);
+                                    
+                                    return `
+                                    <div class="bg-gray-50 border border-gray-200 rounded-lg p-4 shadow-sm flex flex-col">
+                                        <img src="https://placehold.co/100x100/E8E8E8/B0B0B0?text=${comm.name.charAt(0)}" alt="Logo" class="w-20 h-20 rounded-md mx-auto mb-3 object-cover">
+                                        <h3 class="text-lg font-semibold text-blue-700 text-center">${comm.name}</h3>
+                                        <p class="text-sm text-gray-600 text-center mb-4 h-10">${comm.description || 'Sem descrição.'}</p>
+                                        
+                                        <div class="mt-auto space-y-2">
+                                            <button data-action="view-community" data-id="${comm.id}" class="w-full text-sm bg-blue-600 text-white py-2 px-3 rounded-md hover:bg-blue-700 font-semibold">
+                                                Ver Tópicos
+                                            </button>
+
+                                            ${isMember ? `
+                                                <button data-action="leave-community" data-id="${comm.id}" class="w-full text-sm bg-gray-400 text-white py-2 px-3 rounded-md hover:bg-gray-500 font-semibold">
+                                                    Sair da Comunidade
+                                                </button>
+                                            ` : `
+                                                <button data-action="join-community" data-id="${comm.id}" class="w-full text-sm bg-pink-600 text-white py-2 px-3 rounded-md hover:bg-pink-700 font-semibold">
+                                                    Entrar na Comunidade
+                                                </button>
+                                            `}
+                                        </div>
+                                    </div>
+                                    `;
+                                }).join('')}
+                                ${allCommunities.length === 0 ? '<p>Nenhuma comunidade criada pelo administrador.</p>' : ''}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderCommunityPage(community) {
+            const headerType = (currentUser && currentUser.login === 'administrador') ? 'admin' : 'user';
+            
+            // Verifica se o usuário atual é membro
+            const isMember = allMemberships.some(m => m.communityId === community.id && m.userId === currentUser.id);
+
+            return `
+                <div class="min-h-screen bg-blue-100 p-4 md:p-8">
+                    ${renderHeader(headerType, currentUser.login)}
+                    <div class="max-w-4xl mx-auto">
+                        
+                        <!-- Cabeçalho da Comunidade -->
+                        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                            <div class="flex items-center space-x-4">
+                                <img src="https://placehold.co/100x100/E8E8E8/B0B0B0?text=${community.name.charAt(0)}" alt="Logo" class="w-20 h-20 rounded-lg border">
+                                <div>
+                                    <h2 class="text-3xl font-bold text-blue-800">${community.name}</h2>
+                                    <p class="text-gray-700">${community.description || 'Sem descrição.'}</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        ${(isMember || currentUser.login === 'administrador') ? `
+                            <!-- Formulário de Novo Tópico (Só para membros e admin) -->
+                            <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                                <h3 class="text-xl font-bold text-blue-800 mb-4">Criar Novo Tópico</h3>
+                                <form id="add-community-topic-form">
+                                    <input type="hidden" id="topic-community-id" value="${community.id}">
+                                    <input type="hidden" id="topic-community-name" value="${community.name}">
+                                    <div class="mb-4">
+                                        <label for="topic-title" class="block text-sm font-medium text-gray-700">Título do Tópico</label>
+                                        <input type="text" id="topic-title" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" required>
+                                    </div>
+                                    <div class="mb-4">
+                                        <label for="topic-content" class="block text-sm font-medium text-gray-700">Mensagem</label>
+                                        <textarea id="topic-content" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" rows="4" placeholder="Escreva sua mensagem aqui..." required></textarea>
+                                    </div>
+                                    <div class="mb-4">
+                                        <label for="topic-image" class="block text-sm font-medium text-gray-700">Anexar Imagem (Opcional, Máx 200KB)</label>
+                                        <input type="file" id="topic-image" class="mt-1 w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-100 file:text-blue-700 hover:file:bg-blue-200" accept="image/*">
+                                    </div>
+                                    <div class="text-right">
+                                        <button type="submit" class="mt-2 bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 font-semibold shadow-lg">
+                                            Postar Tópico
+                                        </button>
+                                    </div>
+                                </form>
+                                <p id="add-topic-status" class="text-sm mt-2"></p>
+                            </div>
+
+                            <!-- Lista de Tópicos -->
+                            <div class="bg-white rounded-lg shadow-md">
+                                <h3 class="text-xl font-bold text-blue-800 p-6 border-b border-gray-200">Tópicos da Comunidade</h3>
+                                <div id="community-topic-list" class="divide-y divide-gray-200">
+                                    <p class="p-6 text-gray-500">Carregando tópicos...</p>
+                                </div>
+                            </div>
+                        ` : `
+                            <!-- Aviso para Não-Membros -->
+                            <div class="bg-white rounded-lg shadow-md p-10 text-center">
+                                <h3 class="text-xl font-bold text-red-600 mb-4">Acesso Restrito</h3>
+                                <p class="text-gray-700 mb-6">Você precisa ser membro desta comunidade para ver e criar tópicos.</p>
+                                <button data-action="join-community" data-id="${community.id}" class="text-lg bg-pink-600 text-white py-2 px-6 rounded-md hover:bg-pink-700 font-semibold">
+                                    Entrar na Comunidade
+                                </button>
+                            </div>
+                        `}
+
+                    </div>
+                </div>
+            `;
+        }
+
+
+        function renderHeader(type, username = 'Administrador') {
+            const userDisplay = username;
+            let homeButton;
+
+            if (type === 'admin') {
+                homeButton = `<button id="admin-home-btn" class="text-sm text-blue-600 hover:underline">(Painel Admin)</button>`;
+            } else if (currentPage === 'userPage') {
+                homeButton = `<button id="home-btn" class="text-sm text-blue-600 hover:underline">(Meu Perfil)</button>`;
+            } else if (currentPage === 'communityView') {
+                homeButton = `<button id="communities-list-btn" class="text-sm text-blue-600 hover:underline font-bold">(Voltar p/ Comunidades)</button>`;
+            } else {
+                 homeButton = `<button id="home-btn" class="text-sm text-blue-600 hover:underline">(Meu Perfil)</button>`;
+            }
+            
+
+            return `
+                <header class="max-w-7xl mx-auto mb-6">
+                    <div class="flex justify-between items-center bg-white p-4 rounded-lg shadow-md">
+                        <h1 class="text-3xl font-bold text-blue-800">
+                            orkut
+                            <span class="text-pink-600 text-xl">(clone)</span>
+                        </h1>
+                        <div class="flex items-center space-x-3 md:space-x-4">
+                            ${homeButton}
+                            <button id="feed-btn" class="text-sm text-blue-600 hover:underline">(Feed)</button>
+                            <button id="users-list-btn" class="text-sm text-blue-600 hover:underline">(Colaboradores)</button>
+                            <button id="communities-list-btn" class="text-sm text-blue-600 hover:underline">(Comunidades)</button>
+                            <button id="chat-toggle-btn" class="text-sm text-blue-600 hover:underline">(Chat)</button>
+                            <button id="logout-btn" class="text-sm text-blue-600 hover:underline">(Sair)</button>
+                        </div>
+                    </div>
+                </header>
+            `;
+        }
+
+        // --- CHAT ---
+        function renderChatModal() {
+            const chatContacts = allUsers.filter(user => user.id !== currentUser.id);
+            const activeChatUser = allUsers.find(u => u.id === activeChatUserId);
+
+            return `
+                <div class="fixed inset-0 bg-gray-800 bg-opacity-75 flex items-center justify-center z-50 p-4">
+                    <div class="bg-white rounded-lg shadow-2xl w-full max-w-4xl h-[80vh] flex flex-col overflow-hidden">
+                        
+                        <div class="flex justify-between items-center p-4 border-b border-gray-200">
+                            <h2 class="text-xl font-bold text-blue-800">Chat (MSN Clone)</h2>
+                            <button id="close-chat-modal" class="text-gray-500 hover:text-gray-800 text-3xl font-bold">&times;</button>
+                        </div>
+
+                        <div class="flex-1 flex overflow-hidden">
+                            <!-- Coluna Esquerda: Contatos -->
+                            <div class="w-1/3 border-r border-gray-200 overflow-y-auto">
+                                <h3 class="text-lg font-semibold p-3 text-gray-700">Colaboradores</h3>
+                                <div class="divide-y divide-gray-100">
+                                    ${chatContacts.map(user => `
+                                        <button data-action="select-chat-user" data-id="${user.id}" class="w-full text-left p-3 flex items-center space-x-3 hover:bg-blue-50 ${user.id === activeChatUserId ? 'bg-blue-100' : ''}">
+                                            <img src="${getPublicUrl(user.profilePicUrl)}" alt="${user.login}" class="w-10 h-10 rounded-full object-cover">
+                                            <div>
+                                                <p class="font-semibold text-blue-700">${user.login}</p>
+                                                <p class="text-xs text-gray-500">${user.cargo || 'Colaborador'}</p>
+                                            </div>
+                                        </button>
+                                    `).join('')}
+                                </div>
+                            </div>
+
+                            <!-- Coluna Direita: Conversa -->
+                            <div class="w-2/3 flex flex-col">
+                                ${activeChatUser ? `
+                                    <div class="p-3 border-b border-gray-200 bg-gray-50 flex items-center space-x-2">
+                                        <img src="${getPublicUrl(activeChatUser.profilePicUrl)}" alt="${activeChatUser.login}" class="w-8 h-8 rounded-full object-cover">
+                                        <h3 class="text-lg font-semibold text-gray-800">${activeChatUser.login}</h3>
+                                    </div>
+                                    <div id="chat-messages-area" class="flex-1 p-4 space-y-3 overflow-y-auto bg-gray-100">
+                                    </div>
+                                    <form id="chat-form" class="p-4 border-t border-gray-200 bg-white">
+                                        <div class="flex space-x-2">
+                                            <input type="text" id="chat-message-input" class="flex-1 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" placeholder="Digite sua mensagem..." autocomplete="off">
+                                            <button type="submit" class="bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 font-semibold shadow-lg">Enviar</button>
+                                        </div>
+                                    </form>
+                                ` : `
+                                    <div class="flex-1 flex items-center justify-center text-gray-500">
+                                        Selecione um colaborador à esquerda para iniciar uma conversa.
+                                    </div>
+                                `}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function updateChatMessagesUI() {
+            const messagesArea = document.getElementById('chat-messages-area');
+            if (!messagesArea) return;
+
+            if (activeChatMessages.length === 0) {
+                messagesArea.innerHTML = '<p class="text-center text-gray-500 text-sm">Nenhuma mensagem ainda.</p>';
+                return;
+            }
+
+            messagesArea.innerHTML = activeChatMessages.map(msg => {
+                const isMe = msg.senderId === currentUser.id;
+                return `
+                    <div class="flex ${isMe ? 'justify-end' : 'justify-start'}">
+                        <div class="max-w-xs md:max-w-md lg:max-w-lg">
+                            ${!isMe ? `<span class="text-xs text-gray-600">${msg.senderLogin}</span>` : ''}
+                            <div class="text-sm p-3 rounded-lg ${isMe ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-800'} shadow-sm">
+                                ${msg.content}
+                            </div>
+                            <p class="text-xs text-gray-400 mt-1 ${isMe ? 'text-right' : 'text-left'}">${new Date(msg.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            messagesArea.scrollTop = messagesArea.scrollHeight;
+        }
+        // --- FIM CHAT ---
+
+        function renderEditModal(user) {
+            return `
+                <div id="edit-modal-overlay" class="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center p-4 z-50">
+                    <div class="bg-white rounded-lg shadow-xl w-full max-w-lg p-6 relative">
+                        <button id="close-modal-btn" class="absolute top-3 right-3 text-gray-500 hover:text-gray-800 text-2xl font-bold">&times;</button>
+                        <h3 class="text-xl font-semibold text-gray-800 mb-4">Editar Colaborador</h3>
+                        <form id="edit-user-form">
+                            <input type="hidden" id="edit-user-id" value="${user.id}">
+                            <div class="mb-4">
+                                <label for="edit-login" class="block text-sm font-medium text-gray-700">Login</label>
+                                <input type="text" id="edit-login" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" value="${user.login}" required>
+                            </div>
+                            <div class="mb-4">
+                                <label for="edit-pass" class="block text-sm font-medium text-gray-700">Nova Senha (deixe em branco para não alterar)</label>
+                                <input type="password" id="edit-pass" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm">
+                            </div>
+                            <div class="mb-4">
+                                <label for="edit-cargo" class="block text-sm font-medium text-gray-700">Cargo</label>
+                                <input type="text" id="edit-cargo" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" value="${user.cargo || ''}">
+                            </div>
+                            <div class="mb-4">
+                                <label for="edit-dob" class="block text-sm font-medium text-gray-700">Data de Nascimento</label>
+                                <input type="date" id="edit-dob" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm" value="${user.dob || ''}">
+                            </div>
+                            <div class="mb-4">
+                                <label for="edit-pic" class="block text-sm font-medium text-gray-700">Alterar Foto de Perfil</label>
+                                <input type="file" id="edit-pic" class="mt-1 w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-100 file:text-blue-700 hover:file:bg-blue-200" accept="image/*">
+                            </div>
+                            <div class="flex justify-end space-x-3">
+                                <button type="button" id="cancel-edit-btn" class="bg-gray-200 text-gray-800 py-2 px-4 rounded-md hover:bg-gray-300 font-semibold">Cancelar</button>
+                                <button type="submit" id="save-edit-btn" class="bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 font-semibold shadow-lg">Salvar Alterações</button>
+                            </div>
+                        </form>
+                        <p id="edit-user-status" class="text-sm mt-2"></p>
+                    </div>
+                </div>
+            `;
+        }
+
+
+        // --- Manipuladores de Eventos (Globais) ---
+
+        document.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            if (e.target.id === 'login-form') {
+                await handleLogin();
+            } else if (e.target.id === 'add-user-form') {
+                await handleAddUser();
+            } else if (e.target.id === 'add-scrap-form') {
+                await handleAddScrap();
+            } else if (e.target.id === 'add-community-form') {
+                await handleAddCommunity();
+            } else if (e.target.id === 'add-feed-post-form') { 
+                await handleAddFeedPost();
+            } else if (e.target.id === 'edit-user-form') { 
+                await handleSaveEdit();
+            } else if (e.target.id === 'chat-form') { 
+                await handleSendChatMessage();
+            } else if (e.target.id === 'add-photo-form') {
+                await handleAddPhoto();
+            } else if (e.target.id === 'add-community-topic-form') {
+                await handleAddCommunityTopic();
+            }
+        });
+
+        document.addEventListener('click', async (e) => {
+            let target = e.target;
+            
+            // Lógica para fechar modal de edição
+            if (target.id === 'close-modal-btn' || target.id === 'cancel-edit-btn' || target.id === 'edit-modal-overlay') {
+                e.preventDefault();
+                editingUser = null;
+                renderApp();
+                return;
+            }
+
+            // Lógica para fechar modal de chat
+            if (e.target.id === 'close-chat-modal' || (e.target.closest('button') && e.target.closest('button').id === 'close-chat-modal')) {
+                isChatModalOpen = false;
+                if (chatSubscription) chatSubscription.unsubscribe();
+                chatSubscription = null;
+                activeChatUserId = null;
+                activeChatMessages = [];
+                renderApp();
+                return;
+            }
+            
+            target = e.target.closest('button'); // Garante que estamos pegando um botão
+            if (!target) return;
+
+            // Logout
+            if (target.id === 'logout-btn') {
+                currentUser = null;
+                viewedProfile = null;
+                currentPage = 'login';
+                unsubscribeAllListeners();
+                isChatModalOpen = false;
+                viewedCommunity = null;
+                renderApp();
+            }
+            
+            // Navegação Header
+            if (target.id === 'home-btn') {
+                viewedProfile = currentUser;
+                currentPage = 'userPage';
+                renderApp();
+            }
+            if (target.id === 'admin-home-btn') {
+                currentPage = 'adminDashboard';
+                renderApp();
+            }
+            if (target.id === 'feed-btn') { 
+                currentPage = 'feedPage';
+                renderApp();
+            }
+            if (target.id === 'users-list-btn') {
+                currentPage = 'usersList';
+                renderApp();
+            }
+            if (target.id === 'communities-list-btn') {
+                currentPage = 'communitiesList';
+                renderApp();
+            }
+            if (target.id === 'chat-toggle-btn') {
+                isChatModalOpen = !isChatModalOpen;
+                if (!isChatModalOpen) {
+                    if (chatSubscription) chatSubscription.unsubscribe();
+                    chatSubscription = null;
+                    activeChatUserId = null;
+                }
+                renderApp();
+            }
+
+            // Ações de Botão (com data-action)
+            const action = target.dataset.action;
+            const id = target.dataset.id;
+            
+            if (action === 'delete') {
+                handleDeleteUser(id);
+            }
+            if (action === 'edit') {
+                handleShowEditModal(id);
+            }
+            if (action === 'view') {
+                viewedProfile = allUsers.find(u => u.id === id);
+                if (viewedProfile) {
+                    currentPage = 'userPage';
+                    renderApp();
+                }
+            }
+            if (action === 'delete-scrap') {
+                handleDeleteScrap(id);
+            }
+            if (action === 'delete-community') {
+                handleDeleteCommunity(id);
+            }
+            if (action === 'delete-feed-post') { 
+                handleDeleteFeedPost(id);
+            }
+            if (action === 'delete-photo') {
+                handleDeletePhoto(id);
+            }
+            if (action === 'join-community') {
+                handleJoinCommunity(id);
+            }
+            if (action === 'leave-community') {
+                handleLeaveCommunity(id);
+            }
+            if (action === 'select-chat-user') {
+                selectChatUser(id);
+            }
+            if (action === 'view-community') {
+                viewedCommunity = allCommunities.find(c => c.id === id);
+                if (viewedCommunity) {
+                    currentPage = 'communityView';
+                    renderApp();
+                }
+            }
+            if (action === 'delete-community-topic') {
+                handleDeleteCommunityTopic(id);
+            }
+        });
+
+        // --- Lógica de Negócios (Supabase) ---
+
+        async function handleLogin() {
+            const login = document.getElementById('login-email').value;
+            const pass = document.getElementById('login-pass').value;
+            const errorEl = document.getElementById('login-error');
+
+            if (!login || !pass) {
+                errorEl.textContent = "Por favor, preencha o login e a senha.";
+                return;
+            }
+            
+            // Login de Administrador (hardcoded)
+            if (login === 'administrador' && pass === '159753') {
+                currentUser = { id: 'admin', login: 'administrador' };
+                currentPage = 'adminDashboard';
+                renderApp();
+                return;
+            }
+
+            // Login de Colaborador (Supabase)
+            const user = allUsers.find(u => u.login.toLowerCase() === login.toLowerCase() && u.password === pass);
+
+            if (user) {
+                currentUser = user;
+                viewedProfile = user;
+                currentPage = 'feedPage';
+                renderApp();
+            } else {
+                errorEl.textContent = "Login ou senha inválidos.";
+            }
+        }
+
+        async function handleAddUser() {
+            const login = document.getElementById('new-login').value;
+            const pass = document.getElementById('new-pass').value;
+            const cargo = document.getElementById('new-cargo').value;
+            const dob = document.getElementById('new-dob').value;
+            const fileInput = document.getElementById('new-pic');
+            const statusEl = document.getElementById('add-user-status');
+            
+            statusEl.textContent = "Adicionando...";
+            statusEl.className = "text-blue-600 text-sm mt-2";
+
+            if (!login || !pass) {
+                statusEl.textContent = "Login e Senha são obrigatórios.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            const loginExists = allUsers.some(user => user.login.toLowerCase() === login.toLowerCase());
+            if (loginExists) {
+                statusEl.textContent = "Este login já está em uso.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            try {
+                let profilePicPath = null;
+                if (fileInput.files.length > 0) {
+                    try {
+                        profilePicPath = await uploadFile(fileInput.files[0], 'avatars');
+                    } catch (imgError) {
+                        statusEl.textContent = `Erro na imagem: ${imgError.message}`;
+                        statusEl.className = "text-red-500 text-sm mt-2";
+                        return;
+                    }
+                }
+                
+                const newUser = {
+                    login: login,
+                    password: pass,
+                    profilePicUrl: profilePicPath, // Salva o 'path', não a URL
+                    cargo: cargo || null,
+                    dob: dob || null
+                };
+
+                const { data, error } = await supabase.from('users').insert(newUser).select();
+                if (error) throw error;
+
+
+                statusEl.textContent = "Colaborador adicionado com sucesso!";
+                statusEl.className = "text-green-600 text-sm mt-2";
+                document.getElementById('add-user-form').reset();
+                setTimeout(() => { statusEl.textContent = ""; }, 3000);
+
+            } catch (error) {
+                console.error("Erro ao adicionar usuário:", error);
+                statusEl.textContent = "Erro ao adicionar colaborador. (O login pode já existir)";
+                statusEl.className = "text-red-500 text-sm mt-2";
+            }
+        }
+
+        async function handleAddScrap() {
+            const content = document.getElementById('scrap-content').value;
+            const toUserId = document.getElementById('scrap-to-user-id').value;
+            const toUserLogin = document.getElementById('scrap-to-user-login').value;
+            
+            if (!content) return;
+
+            const newScrap = {
+                fromUserId: currentUser.id,
+                fromUserLogin: currentUser.login,
+                fromUserProfilePic: currentUser.profilePicUrl || null,
+                toUserId: toUserId,
+                toUserLogin: toUserLogin,
+                content: content
+            };
+
+            try {
+                const { error } = await supabase.from('scraps').insert(newScrap);
+                if (error) throw error;
+                document.getElementById('scrap-content').value = '';
+            } catch (error) {
+                console.error("Erro ao adicionar recado:", error);
+                alert("Não foi possível enviar o recado.");
+            }
+        }
+
+        async function handleAddCommunity() {
+            const name = document.getElementById('new-community-name').value;
+            const desc = document.getElementById('new-community-desc').value;
+            const statusEl = document.getElementById('add-community-status');
+            
+            statusEl.textContent = "Adicionando...";
+            statusEl.className = "text-blue-600 text-sm mt-2";
+
+            if (!name) {
+                statusEl.textContent = "O nome da comunidade é obrigatório.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            const newCommunity = {
+                name: name,
+                description: desc,
+                createdBy: currentUser.login
+            };
+
+            try {
+                const { error } = await supabase.from('communities').insert(newCommunity);
+                if (error) throw error;
+
+                statusEl.textContent = "Comunidade adicionada com sucesso!";
+                statusEl.className = "text-green-600 text-sm mt-2";
+                document.getElementById('new-community-name').value = '';
+                document.getElementById('new-community-desc').value = '';
+                setTimeout(() => { statusEl.textContent = ''; }, 3000);
+            } catch (error) {
+                console.error("Erro ao adicionar comunidade:", error);
+                statusEl.textContent = "Erro ao adicionar comunidade.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+            }
+        }
+        
+        async function handleAddFeedPost() {
+            const contentEl = document.getElementById('feed-post-content');
+            const content = contentEl.value;
+            const statusEl = document.getElementById('add-feed-post-status');
+
+            if (!content) {
+                statusEl.textContent = "A postagem não pode estar vazia.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            statusEl.textContent = "Postando...";
+            statusEl.className = "text-blue-600 text-sm mt-2";
+
+            const newPost = {
+                authorId: currentUser.id,
+                authorLogin: currentUser.login,
+                authorProfilePic: currentUser.profilePicUrl || null,
+                content: content
+            };
+
+            try {
+                const { error } = await supabase.from('feedPosts').insert(newPost);
+                if (error) throw error;
+
+                contentEl.value = '';
+                statusEl.textContent = "Postado com sucesso!";
+                statusEl.className = "text-green-600 text-sm mt-2";
+                setTimeout(() => { statusEl.textContent = ''; }, 3000);
+            } catch (error) {
+                console.error("Erro ao postar no feed:", error);
+                statusEl.textContent = "Erro ao postar.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+            }
+        }
+        
+        async function handleSendChatMessage() {
+            const input = document.getElementById('chat-message-input');
+            const content = input.value;
+            if (!content || !activeChatUserId) return;
+
+            input.value = '';
+
+            const receiver = allUsers.find(u => u.id === activeChatUserId);
+            if (!receiver) {
+                console.error("Erro: Destinatário do chat não encontrado.");
+                return;
+            }
+
+            const threadId = [currentUser.id, activeChatUserId].sort().join('_');
+
+            const newMessage = {
+                threadId: threadId,
+                senderId: currentUser.id,
+                senderLogin: currentUser.login,
+                receiverId: receiver.id,
+                receiverLogin: receiver.login,
+                content: content
+            };
+
+            try {
+                const { error } = await supabase.from('privateMessages').insert(newMessage);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao enviar mensagem:", error);
+                input.value = content; // Devolve a msg ao input se falhar
+                alert("Erro ao enviar mensagem.");
+            }
+        }
+
+        async function handleAddPhoto() {
+            const caption = document.getElementById('new-photo-caption').value;
+            const fileInput = document.getElementById('new-photo-file');
+            const userId = document.getElementById('photo-user-id').value;
+            const statusEl = document.getElementById('add-photo-status');
+            
+            if (fileInput.files.length === 0) {
+                statusEl.textContent = "Você precisa selecionar um arquivo de foto.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            if (currentUser.id !== userId) {
+                statusEl.textContent = "Você só pode adicionar fotos ao seu próprio perfil.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            statusEl.textContent = "Enviando foto...";
+            statusEl.className = "text-blue-600 text-sm mt-2";
+
+            try {
+                let photoPath = null;
+                try {
+                    photoPath = await uploadFile(fileInput.files[0], 'photos');
+                } catch (imgError) {
+                    statusEl.textContent = `Erro na imagem: ${imgError.message}`;
+                    statusEl.className = "text-red-500 text-sm mt-2";
+                    return;
+                }
+                
+                const newPhoto = {
+                    userId: currentUser.id,
+                    userLogin: currentUser.login,
+                    photoUrl: photoPath, // Salva o 'path'
+                    caption: caption || null
+                };
+
+                const { error } = await supabase.from('photos').insert(newPhoto);
+                if (error) throw error;
+
+                statusEl.textContent = "Foto adicionada com sucesso!";
+                statusEl.className = "text-green-600 text-sm mt-2";
+                document.getElementById('add-photo-form').reset();
+                setTimeout(() => { statusEl.textContent = ""; }, 3000);
+
+            } catch (error) {
+                console.error("Erro ao adicionar foto:", error);
+                statusEl.textContent = "Erro ao adicionar foto.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+            }
+        }
+
+        async function handleAddCommunityTopic() {
+            const title = document.getElementById('topic-title').value;
+            const content = document.getElementById('topic-content').value;
+            const fileInput = document.getElementById('topic-image');
+            const communityId = document.getElementById('topic-community-id').value;
+            const communityName = document.getElementById('topic-community-name').value;
+            const statusEl = document.getElementById('add-topic-status');
+
+            if (!title || !content) {
+                statusEl.textContent = "Título e Mensagem são obrigatórios.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+                return;
+            }
+
+            statusEl.textContent = "Postando tópico...";
+            statusEl.className = "text-blue-600 text-sm mt-2";
+
+            try {
+                let imagePath = null;
+                if (fileInput.files.length > 0) {
+                    try {
+                        imagePath = await uploadFile(fileInput.files[0], 'topics');
+                    } catch (imgError) {
+                        statusEl.textContent = `Erro na imagem: ${imgError.message}`;
+                        statusEl.className = "text-red-500 text-sm mt-2";
+                        return;
+                    }
+                }
+                
+                const newTopic = {
+                    communityId: communityId,
+                    communityName: communityName,
+                    authorId: currentUser.id,
+                    authorLogin: currentUser.login,
+                    authorProfilePic: currentUser.profilePicUrl || null,
+                    title: title,
+                    content: content,
+                    imageUrl: imagePath // Salva o 'path'
+                };
+
+                const { error } = await supabase.from('communityTopics').insert(newTopic);
+                if (error) throw error;
+
+
+                statusEl.textContent = "Tópico postado com sucesso!";
+                statusEl.className = "text-green-600 text-sm mt-2";
+                
+                document.getElementById('add-community-topic-form').reset();
+                setTimeout(() => { statusEl.textContent = ""; }, 3000);
+
+            } catch (error) {
+                console.error("Erro ao adicionar tópico:", error);
+                statusEl.textContent = "Erro ao postar tópico.";
+                statusEl.className = "text-red-500 text-sm mt-2";
+            }
+        }
+
+
+        // --- Listeners do Supabase (Realtime) ---
+
+        async function listenToUsers() {
+            if (!supabase) return;
+            
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('users').select('*');
+            if (error) {
+                console.error("Erro ao buscar usuários:", error);
+                return;
+            }
+            allUsers = data;
+
+            // 2. Atualiza UI se necessário
+            if (currentPage === 'adminDashboard') {
+                updateAdminUserList();
+            } else if (currentPage === 'usersList' || currentPage === 'feedPage') {
+                renderApp(); // Re-renderiza para aniversários
+            }
+
+            // 3. Ouve mudanças (Realtime)
+            if (usersSubscription) usersSubscription.unsubscribe();
+            usersSubscription = supabase.channel('public:users')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, (payload) => {
+                    console.log('Mudança em Users:', payload);
+                    if (payload.eventType === 'INSERT') {
+                        allUsers.push(payload.new);
+                    }
+                    if (payload.eventType === 'UPDATE') {
+                        allUsers = allUsers.map(u => u.id === payload.new.id ? payload.new : u);
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        allUsers = allUsers.filter(u => u.id !== payload.old.id);
+                    }
+                    
+                    // Atualiza UI em tempo real
+                    if (currentPage === 'adminDashboard') {
+                        updateAdminUserList();
+                    } else if (currentPage === 'usersList' || currentPage === 'feedPage') {
+                        renderApp();
+                    }
+                })
+                .subscribe();
+        }
+        
+        async function listenToFeedPosts() {
+            if (!supabase) return;
+
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('feedPosts').select('*').order('created_at', { ascending: false });
+            if (error) {
+                console.error("Erro ao buscar feed:", error);
+                const listEl = document.getElementById('feed-post-list');
+                if (listEl) listEl.innerHTML = '<p class="p-6 text-red-500">Erro ao carregar o feed.</p>';
+                return;
+            }
+            allFeedPosts = data;
+            updateFeedList();
+
+            // 2. Ouve mudanças (Realtime)
+            if (feedPostsSubscription) feedPostsSubscription.unsubscribe();
+            feedPostsSubscription = supabase.channel('public:feedPosts')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'feedPosts' }, (payload) => {
+                    if (payload.eventType === 'INSERT') {
+                        allFeedPosts.unshift(payload.new); // Adiciona no início
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        allFeedPosts = allFeedPosts.filter(p => p.id !== payload.old.id);
+                    }
+                    updateFeedList();
+                })
+                .subscribe();
+        }
+        
+        async function listenToProfileScraps(userId) {
+            if (!supabase || !userId) return;
+            
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('scraps').select('*')
+                .eq('toUserId', userId)
+                .order('created_at', { ascending: false });
+
+            if (error) {
+                console.error("Erro ao buscar recados:", error);
+                const listEl = document.getElementById('scrap-list');
+                if (listEl) listEl.innerHTML = '<p class="text-red-500">Erro ao carregar recados.</p>';
+                return;
+            }
+            profileScraps = data;
+            updateScrapList();
+
+            // 2. Ouve mudanças (Realtime)
+            if (scrapsSubscription) scrapsSubscription.unsubscribe();
+            scrapsSubscription = supabase.channel(`public:scraps:toUserId=${userId}`)
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'scraps', filter: `toUserId=eq.${userId}` }, (payload) => {
+                    if (payload.eventType === 'INSERT') {
+                        profileScraps.unshift(payload.new);
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        profileScraps = profileScraps.filter(s => s.id !== payload.old.id);
+                    }
+                    updateScrapList();
+                })
+                .subscribe();
+        }
+
+        async function listenToCommunities() {
+            if (!supabase) return;
+
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('communities').select('*').order('name');
+            if (error) {
+                console.error("Erro ao buscar comunidades:", error);
+                const tableBody = document.getElementById('community-list-body');
+                if (tableBody) tableBody.innerHTML = '<tr><td colspan="4" class="px-6 py-4 text-center text-red-500">Erro ao carregar comunidades.</td></tr>';
+                return;
+            }
+            allCommunities = data;
+
+            // 2. Atualiza UI se necessário
+            if (currentPage === 'adminDashboard') {
+                updateAdminCommunityList();
+            } else if (currentPage === 'communitiesList') {
+                renderApp();
+            }
+
+            // 3. Ouve mudanças (Realtime)
+            if (communitiesSubscription) communitiesSubscription.unsubscribe();
+            communitiesSubscription = supabase.channel('public:communities')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'communities' }, (payload) => {
+                    if (payload.eventType === 'INSERT') {
+                        allCommunities.push(payload.new);
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        allCommunities = allCommunities.filter(c => c.id !== payload.old.id);
+                    }
+                    allCommunities.sort((a, b) => a.name.localeCompare(b.name));
+                    
+                    if (currentPage === 'adminDashboard') {
+                        updateAdminCommunityList();
+                    } else if (currentPage === 'communitiesList') {
+                        renderApp();
+                    }
+                })
+                .subscribe();
+        }
+
+        async function listenToProfilePhotos(userId) {
+            if (!supabase || !userId) return;
+            
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('photos').select('*')
+                .eq('userId', userId)
+                .order('created_at', { ascending: false });
+                
+            if (error) {
+                console.error("Erro ao buscar fotos:", error);
+                const gridEl = document.getElementById('photo-grid');
+                if (gridEl) gridEl.innerHTML = '<p class="text-red-500">Erro ao carregar fotos.</p>';
+                return;
+            }
+            profilePhotos = data;
+            updatePhotoGrid();
+
+            // 2. Ouve mudanças (Realtime)
+            if (photosSubscription) photosSubscription.unsubscribe();
+            photosSubscription = supabase.channel(`public:photos:userId=${userId}`)
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'photos', filter: `userId=eq.${userId}` }, (payload) => {
+                    if (payload.eventType === 'INSERT') {
+                        profilePhotos.unshift(payload.new);
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        profilePhotos = profilePhotos.filter(p => p.id !== payload.old.id);
+                    }
+                    updatePhotoGrid();
+                })
+                .subscribe();
+        }
+
+        async function listenToUserMemberships(userId) {
+            if (!supabase || !userId) return;
+            
+            // 1. Busca inicial
+            // CORREÇÃO: 'communityMembers' -> 'communitymembers'
+            const { data, error } = await supabase.from('communitymembers').select('*')
+                .eq('userId', userId)
+                .order('created_at', { ascending: false });
+
+            if (error) {
+                console.error("Erro ao buscar memberships:", error);
+                const listEl = document.getElementById('community-membership-list');
+                if (listEl) listEl.innerHTML = '<p class="text-red-500">Erro ao carregar.</p>';
+                return;
+            }
+            userMemberships = data;
+            updateCommunityMembershipList();
+
+            // 2. Ouve mudanças (Realtime)
+            // (O listener global 'listenToAllMemberships' já cobre isso)
+        }
+
+        async function listenToAllMemberships() {
+            if (!supabase) return;
+
+            // 1. Busca inicial
+            // CORREÇÃO: 'communityMembers' -> 'communitymembers'
+            const { data, error } = await supabase.from('communitymembers').select('*');
+            if (error) {
+                console.error("Erro ao buscar todas memberships:", error);
+                return;
+            }
+            allMemberships = data;
+            
+            // 2. Atualiza UI se necessário
+            if (currentPage === 'communitiesList' || currentPage === 'communityView') {
+                renderApp();
+            }
+
+            // 3. Ouve mudanças (Realtime)
+            if (allMembershipsSubscription) allMembershipsSubscription.unsubscribe();
+            // CORREÇÃO: 'public:communityMembers' -> 'public:communitymembers'
+            allMembershipsSubscription = supabase.channel('public:communitymembers')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'communitymembers' }, (payload) => { // CORREÇÃO: table: 'communitymembers'
+                    if (payload.eventType === 'INSERT') {
+                        allMemberships.push(payload.new);
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        allMemberships = allMemberships.filter(m => m.id !== payload.old.id);
+                    }
+                    
+                    // Atualiza a lista de 'minhas' memberships
+                    if (currentUser && payload.new.userId === currentUser.id) {
+                        listenToUserMemberships(currentUser.id);
+                    }
+                    
+                    if (currentPage === 'communitiesList' || currentPage === 'communityView') {
+                        renderApp();
+                    }
+                })
+                .subscribe();
+        }
+
+        async function listenToCommunityTopics(communityId) {
+            if (!supabase || !communityId) return;
+            
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('communityTopics').select('*')
+                .eq('communityId', communityId)
+                .order('created_at', { ascending: false });
+
+            if (error) {
+                console.error("Erro ao buscar tópicos:", error);
+                const listEl = document.getElementById('community-topic-list');
+                if (listEl) listEl.innerHTML = '<p class="p-6 text-red-500">Erro ao carregar tópicos.</p>';
+                return;
+            }
+            communityTopics = data;
+            updateCommunityTopicList();
+
+            // 2. Ouve mudanças (Realtime)
+            if (communityTopicsSubscription) communityTopicsSubscription.unsubscribe();
+            communityTopicsSubscription = supabase.channel(`public:communityTopics:communityId=${communityId}`)
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'communityTopics', filter: `communityId=eq.${communityId}` }, (payload) => {
+                    if (payload.eventType === 'INSERT') {
+                        communityTopics.unshift(payload.new);
+                    }
+                    if (payload.eventType === 'DELETE') {
+                        communityTopics = communityTopics.filter(t => t.id !== payload.old.id);
+                    }
+                    updateCommunityTopicList();
+                })
+                .subscribe();
+        }
+
+        // --- Ações de Delete ---
+
+        async function handleDeleteUser(userId) {
+            // 1. Deleta fotos do storage
+            const { data: photos, error: photoError } = await supabase.from('photos').select('photoUrl').eq('userId', userId);
+            if (photos) {
+                const filePaths = photos.map(p => p.photoUrl).filter(Boolean);
+                if (filePaths.length > 0) {
+                    await supabase.storage.from(PHOTO_BUCKET_NAME).remove(filePaths);
+                }
+            }
+
+            // 2. Deleta o usuário (o DB fará o CASCADE para scraps, feed, memberships, etc.)
+            try {
+                const { error } = await supabase.from('users').delete().eq('id', userId);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao deletar usuário:", error);
+                alert("Erro ao excluir usuário.");
+            }
+        }
+        
+        async function handleDeleteScrap(scrapId) {
+            try {
+                const { error } = await supabase.from('scraps').delete().eq('id', scrapId);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao deletar recado:", error);
+                alert("Erro ao excluir recado.");
+            }
+        }
+        
+        async function handleDeleteFeedPost(postId) {
+            try {
+                const { error } = await supabase.from('feedPosts').delete().eq('id', postId);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao deletar post do feed:", error);
+                alert("Erro ao excluir postagem.");
+            }
+        }
+
+        async function handleDeletePhoto(photoId) {
+            try {
+                // 1. Pega o path da foto antes de deletar
+                const { data, error: selectError } = await supabase.from('photos').select('photoUrl').eq('id', photoId).single();
+                if (selectError) throw selectError;
+                
+                // 2. Deleta o registro do DB
+                const { error: deleteError } = await supabase.from('photos').delete().eq('id', photoId);
+                if (deleteError) throw deleteError;
+
+                // 3. Deleta o arquivo do Storage
+                if (data.photoUrl) {
+                    await deleteFile(data.photoUrl);
+                }
+                
+            } catch (error) {
+                console.error("Erro ao deletar foto:", error);
+                alert("Erro ao excluir foto.");
+            }
+        }
+
+        async function handleDeleteCommunity(commId) {
+            // TODO: Excluir também fotos de tópicos do Storage
+            try {
+                // O DB fará o CASCADE para memberships e topics
+                const { error } = await supabase.from('communities').delete().eq('id', commId);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao deletar comunidade:", error);
+                alert("Erro ao excluir comunidade.");
+            }
+        }
+
+        async function handleDeleteCommunityTopic(topicId) {
+            try {
+                // 1. Pega o path da imagem
+                const { data, error: selectError } = await supabase.from('communityTopics').select('imageUrl').eq('id', topicId).single();
+                if (selectError) throw selectError;
+                
+                // 2. Deleta o registro do DB
+                const { error: deleteError } = await supabase.from('communityTopics').delete().eq('id', topicId);
+                if (deleteError) throw deleteError;
+                
+                // 3. Deleta a imagem do Storage
+                if (data.imageUrl) {
+                    await deleteFile(data.imageUrl);
+                }
+            } catch (error) {
+                console.error("Erro ao deletar tópico:", error);
+                alert("Erro ao excluir tópico.");
+            }
+        }
+
+        // --- Ações de Comunidade (Join/Leave) ---
+
+        async function handleJoinCommunity(communityId) {
+            const comm = allCommunities.find(c => c.id === communityId);
+            if (!comm) return;
+
+            const alreadyMember = allMemberships.some(m => m.communityId === communityId && m.userId === currentUser.id);
+            if (alreadyMember) return;
+
+            const newMembership = {
+                userId: currentUser.id,
+                userLogin: currentUser.login,
+                communityId: comm.id,
+                communityName: comm.name
+            };
+
+            try {
+                // CORREÇÃO: 'communityMembers' -> 'communitymembers'
+                const { error } = await supabase.from('communitymembers').insert(newMembership);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao entrar na comunidade:", error);
+            }
+        }
+
+        async function handleLeaveCommunity(communityId) {
+            const membership = allMemberships.find(m => m.communityId === communityId && m.userId === currentUser.id);
+            if (!membership) return;
+
+            try {
+                // CORREÇÃO: 'communityMembers' -> 'communitymembers'
+                const { error } = await supabase.from('communitymembers').delete().eq('id', membership.id);
+                if (error) throw error;
+            } catch (error) {
+                console.error("Erro ao sair da comunidade:", error);
+            }
+        }
+        
+        // --- Ações de Edição (Modal) ---
+
+        function handleShowEditModal(userId) {
+            editingUser = allUsers.find(u => u.id === userId);
+            if (editingUser) {
+                renderApp();
+            }
+        }
+
+        async function handleSaveEdit() {
+            const statusEl = document.getElementById('edit-user-status');
+            statusEl.textContent = "Salvando...";
+            statusEl.className = "text-blue-600 text-sm mt-2";
+
+            try {
+                const userId = document.getElementById('edit-user-id').value;
+                const login = document.getElementById('edit-login').value;
+                const pass = document.getElementById('edit-pass').value;
+                const cargo = document.getElementById('edit-cargo').value; 
+                const dob = document.getElementById('edit-dob').value;     
+                const fileInput = document.getElementById('edit-pic');
+                
+                const originalData = allUsers.find(u => u.id === userId);
+                let updatedData = {
+                    login: login,
+                    cargo: cargo || null, 
+                    dob: dob || null      
+                };
+                
+                // Adiciona senha apenas se for alterada
+                if (pass) {
+                    updatedData.password = pass;
+                }
+
+                // Faz upload da nova foto se houver
+                if (fileInput.files.length > 0) {
+                    try {
+                        updatedData.profilePicUrl = await uploadFile(fileInput.files[0], 'avatars');
+                        // Deleta a foto antiga
+                        if (originalData.profilePicUrl) {
+                            await deleteFile(originalData.profilePicUrl);
+                        }
+                    } catch (imgError) {
+                        statusEl.textContent = `Erro na imagem: ${imgError.message}`;
+                        statusEl.className = "text-red-500 text-sm mt-2";
+                        return;
+                    }
+                }
+
+                const { error } = await supabase.from('users').update(updatedData).eq('id', userId);
+                if (error) throw error;
+                
+                statusEl.textContent = "Salvo com sucesso!";
+                statusEl.className = "text-green-600 text-sm mt-2";
+
+                setTimeout(() => {
+                    editingUser = null;
+                    renderApp();
+                }, 1000);
+
+            } catch (error) {
+                console.error("Erro ao salvar edição:", error);
+                statusEl.textContent = "Erro ao salvar. (O login pode já existir)";
+                statusEl.className = "text-red-500 text-sm mt-2";
+            }
+        }
+
+        // --- Funções de Atualização de UI (Chamadas por Listeners) ---
+
+        function updateAdminUserList() {
+            const tableBody = document.getElementById('user-list-body');
+            if (!tableBody) return;
+
+            const rows = allUsers.map(user => `
+                <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <img src="${getPublicUrl(user.profilePicUrl)}" alt="Foto" class="h-8 w-8 rounded-full object-cover">
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap font-medium text-gray-900">${user.login}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${user.id}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                        <button data-action="edit" data-id="${user.id}" class="text-blue-600 hover:text-blue-900">Editar</button>
+                        <button data-action="delete" data-id="${user.id}" class="text-red-600 hover:text-red-900">Excluir</button>
+                    </td>
+                </tr>
+            `).join('');
+
+            tableBody.innerHTML = rows;
+        }
+
+        function updateAdminCommunityList() {
+            const tableBody = document.getElementById('community-list-body');
+            if (!tableBody) return;
+
+            const rows = allCommunities.map(comm => `
+                <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 whitespace-nowrap font-medium text-gray-900">${comm.name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${comm.description || 'Sem descrição'}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${comm.createdBy}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                        <button data-action="delete-community" data-id="${comm.id}" class="text-red-600 hover:text-red-900">Excluir</button>
+                    </td>
+                </tr>
+            `).join('');
+
+            tableBody.innerHTML = rows;
+        }
+
+        function updateScrapList() {
+            const listEl = document.getElementById('scrap-list');
+            if (!listEl) return;
+
+            // 'profileScraps' já vem ordenada da query
+            const scrapsHtml = profileScraps.map(scrap => {
+                const isAdmin = currentUser && currentUser.login === 'administrador';
+                const deleteButton = isAdmin 
+                    ? `<button data-action="delete-scrap" data-id="${scrap.id}" class="text-xs text-red-500 hover:text-red-700 font-semibold ml-auto">Excluir</button>`
+                    : '';
+
+                return `
+                    <div class="border border-gray-200 p-4 rounded-lg bg-gray-50 shadow-sm">
+                        <div class="flex items-start justify-between mb-2">
+                            <div class="flex items-center space-x-3">
+                                <img src="${getPublicUrl(scrap.fromUserProfilePic)}" alt="${scrap.fromUserLogin}" class="w-8 h-8 rounded-full object-cover">
+                                <div>
+                                    <p class="font-semibold text-blue-700">${scrap.fromUserLogin}</p>
+                                    <p class="text-xs text-gray-500">${new Date(scrap.created_at).toLocaleString('pt-BR')}</p>
+                                </div>
+                            </div>
+                            ${deleteButton}
+                        </div>
+                        <p class="text-gray-800">${scrap.content}</p>
+                    </div>
+                `;
+            }).join('');
+
+            listEl.innerHTML = scrapsHtml || '<p class="text-gray-500">Nenhum recado ainda. Seja o primeiro!</p>';
+        }
+        
+        function updateFeedList() {
+            const listEl = document.getElementById('feed-post-list');
+            if (!listEl) return;
+
+            // 'allFeedPosts' já vem ordenada da query
+            const postsHtml = allFeedPosts.map(post => {
+                const isAdmin = currentUser && currentUser.login === 'administrador';
+                const deleteButton = isAdmin 
+                    ? `<button data-action="delete-feed-post" data-id="${post.id}" class="text-xs text-red-500 hover:text-red-700 font-semibold ml-auto">Excluir</button>`
+                    : '';
+
+                return `
+                    <div class="p-6">
+                        <div class="flex items-start justify-between mb-3">
+                            <div class="flex items-center space-x-3">
+                                <img src="${getPublicUrl(post.authorProfilePic)}" alt="${post.authorLogin}" class="w-10 h-10 rounded-full object-cover">
+                                <div>
+                                    <p class="font-bold text-gray-800">${post.authorLogin}</p>
+                                    <p class="text-xs text-gray-500">${new Date(post.created_at).toLocaleString('pt-BR')}</p>
+                                </div>
+                            </div>
+                            ${deleteButton}
+                        </div>
+                        <p class="text-gray-700">${post.content}</p>
+                    </div>
+                `;
+            }).join('');
+
+            listEl.innerHTML = postsHtml || '<p class="p-6 text-gray-500">Nenhuma postagem no feed ainda. Comece a compartilhar!</p>';
+        }
+        
+        function updatePhotoGrid() {
+            const gridEl = document.getElementById('photo-grid');
+            if (!gridEl) return;
+
+            // 'profilePhotos' já vem ordenada
+            const photosHtml = profilePhotos.map(photo => {
+                const isAdmin = currentUser && currentUser.login === 'administrador';
+                const deleteButton = isAdmin 
+                    ? `<button data-action="delete-photo" data-id="${photo.id}" class="absolute top-1 right-1 bg-red-600 text-white rounded-full w-6 h-6 text-sm font-bold opacity-80 hover:opacity-100">X</button>`
+                    : '';
+
+                return `
+                    <div class="relative border border-gray-200 rounded-lg shadow-sm group overflow-hidden">
+                        <img src="${getPublicUrl(photo.photoUrl)}" alt="${photo.caption || 'Foto'}" class="w-full h-32 object-cover">
+                        <div class="p-2">
+                            <p class="text-xs text-gray-700 truncate">${photo.caption || 'Sem legenda'}</p>
+                        </div>
+                        ${deleteButton}
+                    </div>
+                `;
+            }).join('');
+
+            gridEl.innerHTML = photosHtml || '<p class="text-gray-500 col-span-full">Nenhuma foto adicionada ainda.</p>';
+        }
+
+        function updateCommunityMembershipList() {
+            const listEl = document.getElementById('community-membership-list');
+            if (!listEl) return;
+
+            // 'userMemberships' já vem ordenada
+            const membershipsHtml = userMemberships.map(mem => `
+                <div class="flex items-center space-x-2">
+                    <img src="https://placehold.co/32x32/E8E8E8/B0B0B0?text=${mem.communityName.charAt(0)}" alt="Comm" class="w-8 h-8 rounded">
+                    <p class="text-sm text-blue-700">${mem.communityName}</p>
+                </div>
+            `).join('');
+
+            listEl.innerHTML = membershipsHtml || '<p class="text-sm text-gray-500">Não participa de nenhuma comunidade.</p>';
+        }
+
+        function updateCommunityTopicList() {
+            const listEl = document.getElementById('community-topic-list');
+            if (!listEl) return;
+
+            // 'communityTopics' já vem ordenada
+            const topicsHtml = communityTopics.map(topic => {
+                const isAdmin = currentUser && currentUser.login === 'administrador';
+                const deleteButton = isAdmin 
+                    ? `<button data-action="delete-community-topic" data-id="${topic.id}" class="text-xs text-red-500 hover:text-red-700 font-semibold ml-auto">Excluir Tópico</button>`
+                    : '';
+
+                return `
+                    <div class="p-6">
+                        <!-- Cabeçalho do Tópico -->
+                        <div class="flex items-start justify-between mb-3">
+                            <div class="flex items-center space-x-3">
+                                <img src="${getPublicUrl(topic.authorProfilePic)}" alt="${topic.authorLogin}" class="w-10 h-10 rounded-full object-cover">
+                                <div>
+                                    <h4 class="font-bold text-lg text-blue-700">${topic.title}</h4>
+                                    <p class="text-xs text-gray-500">
+                                        Postado por <span class="font-semibold">${topic.authorLogin}</span> em ${new Date(topic.created_at).toLocaleString('pt-BR')}
+                                    </p>
+                                </div>
+                            </div>
+                            ${deleteButton}
+                        </div>
+                        
+                        <!-- Conteúdo do Tópico -->
+                        <p class="text-gray-800 mb-4">${topic.content.replace(/\n/g, '<br>')}</p>
+                        
+                        <!-- Imagem Anexada -->
+                        ${topic.imageUrl ? `
+                            <div class="mt-4">
+                                <img src="${getPublicUrl(topic.imageUrl)}" alt="Anexo" class="max-w-md max-h-96 rounded-lg border shadow-sm">
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+
+            listEl.innerHTML = topicsHtml || '<p class="p-6 text-gray-500">Nenhum tópico criado ainda. Seja o primeiro!</p>';
+        }
+        
+        // --- Ações do Chat ---
+
+        async function selectChatUser(userId) {
+            if (userId === activeChatUserId) return;
+
+            if (chatSubscription) chatSubscription.unsubscribe();
+            activeChatUserId = userId;
+            activeChatMessages = [];
+            
+            renderApp(); // Re-renderiza o modal
+
+            const threadId = [currentUser.id, activeChatUserId].sort().join('_');
+            
+            // 1. Busca inicial
+            const { data, error } = await supabase.from('privateMessages')
+                .select('*')
+                .eq('threadId', threadId)
+                .order('created_at', { ascending: true });
+                
+            if (error) {
+                console.error("Erro ao buscar mensagens do chat:", error);
+                const messagesArea = document.getElementById('chat-messages-area');
+                if (messagesArea) {
+                    messagesArea.innerHTML = '<p class="text-red-500">Erro ao carregar mensagens.</p>';
+                }
+                return;
+            }
+            activeChatMessages = data;
+            updateChatMessagesUI();
+
+            // 2. Ouve mudanças (Realtime)
+            chatSubscription = supabase.channel(`public:privateMessages:threadId=${threadId}`)
+                .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'privateMessages', filter: `threadId=eq.${threadId}` }, (payload) => {
+                    activeChatMessages.push(payload.new);
+                    activeChatMessages.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+                    updateChatMessagesUI();
+                })
+                .subscribe();
+        }
+
+
+        // --- Inicializa o App ---
+        window.addEventListener('DOMContentLoaded', initializeApp);
+
+    </script>
+
+    <!-- CSS dos Confetes -->
+    <style>
+        #confetti-wrapper {
+            position: fixed;
+            top: -10px;
+            left: 0;
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
+            z-index: 9999;
+            pointer-events: none;
+        }
+        .confetti {
+            position: absolute;
+            width: 8px;
+            height: 16px;
+            opacity: 0;
+            animation: confetti-fall 5s ease-out forwards, 
+                         confetti-rotate 5s linear infinite;
+        }
+        @keyframes confetti-fall {
+            0% { top: -10%; opacity: 1; transform: translateY(0); }
+            100% { top: 110%; opacity: 1; transform: translateY(100vh); }
+        }
+        @keyframes confetti-rotate {
+            0% { transform: rotate(0deg) translateX(0); }
+            100% { transform: rotate(720deg) translateX(20px); }
+        }
+    </style>
+</head>
+<body class="bg-blue-100 font-sans">
+    
+    <div id="app">
+        <div class="flex justify-center items-center h-screen">
+            <p class="text-xl text-blue-800">Iniciando aplicação...</p>
+        </div>
+    </div>
+
+    <div id="modal-container"></div>
+    <div id="chat-modal-container"></div>
+
+</body>
+</html>
